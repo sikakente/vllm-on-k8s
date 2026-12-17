@@ -1,0 +1,25 @@
+# Values for prometheus-community/kube-prometheus-stack, installed as release
+# "monitoring" in namespace "monitoring" (see `make addons`).
+
+prometheus:
+  prometheusSpec:
+    # Pick up ServiceMonitors from every namespace, not only this release's.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    retention: 7d
+    resources:
+      requests:
+        cpu: 200m
+        memory: 1Gi
+
+grafana:
+  # Change this, or set it from a secret, before exposing Grafana anywhere.
+  adminPassword: change-me
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL
+
+alertmanager:
+  enabled: false

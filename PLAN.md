@@ -16,7 +16,7 @@ Rules: never commit secrets or tokens; never invent benchmark numbers (results c
 - [x] **M2: Infrastructure.** Terraform for a GKE cluster with a CPU system pool and an autoscaling spot L4 GPU pool (scale to zero). `terraform fmt` clean.
 - [x] **M3: Serving chart.** Helm chart running `vllm/vllm-openai` behind a Service exposing the OpenAI-compatible API: GPU requests, startup/readiness/liveness probes, shared memory, optional Hugging Face token secret, model cache volume, PodDisruptionBudget.
 - [x] **M4: Autoscaling.** KEDA `ScaledObject` scaling on vLLM queue depth (`vllm:num_requests_waiting`) via Prometheus, with min/max replicas in values.
-- [ ] **M5: Observability.** kube-prometheus-stack values, `ServiceMonitor` for vLLM, Grafana dashboard (tokens/s, TTFT p50/p99, end-to-end latency, running/waiting requests, KV cache usage).
+- [x] **M5: Observability.** kube-prometheus-stack values, `ServiceMonitor` for vLLM, Grafana dashboard (tokens/s, TTFT p50/p99, end-to-end latency, running/waiting requests, KV cache usage).
 - [ ] **M6: Benchmark harness.** Async streaming load tester with a concurrency sweep (TTFT, end-to-end latency, tokens/s), cold-start timer, resource capture (GPU memory per replica), and `report.py` that writes the results table into the README from JSON results plus a GPU hourly price you pass in. Unit tests for the statistics.
 - [ ] **M7: CI.** GitHub Actions: ruff and pytest for `bench/`, `helm lint` plus `helm template | kubeconform` for the chart, `terraform fmt -check` and `terraform validate`.
 - [ ] **M8: Fix CI.** First CI run on GitHub: fix anything `helm lint`, `kubeconform` or `terraform validate` reports (these tools could not run in the build environment). Done when the workflow is green.
@@ -28,3 +28,4 @@ Rules: never commit secrets or tokens; never invent benchmark numbers (results c
 - 2026-12-17 M2: Terraform written; fmt/validate not run locally (no terraform binary), CI covers it.
 - 2026-12-17 M3: Helm chart (deployment, service, PVC, PDB, notes, values guard); model cache off by default because RWO cannot serve two replicas.
 - 2026-12-17 M4: KEDA ScaledObject on sum(vllm:num_requests_waiting) per service, conservative scale-down.
+- 2026-12-17 M5: ServiceMonitor, kube-prometheus-stack values, Grafana dashboard (KV cache query covers both old and new vLLM metric names).

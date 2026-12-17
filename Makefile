@@ -1,5 +1,6 @@
 PROJECT_ID ?=
 REGION     ?= europe-west4
+ZONE       ?= europe-west4-a
 CLUSTER    ?= vllm-bench
 NAMESPACE  ?= llm
 RELEASE    ?= vllm
@@ -19,14 +20,14 @@ help:
 cluster-up:
 	@test -n "$(PROJECT_ID)" || (echo "PROJECT_ID is required" && exit 1)
 	terraform -chdir=$(TF_DIR) init
-	terraform -chdir=$(TF_DIR) apply -var project_id=$(PROJECT_ID) -var region=$(REGION) -var cluster_name=$(CLUSTER)
+	terraform -chdir=$(TF_DIR) apply -var project_id=$(PROJECT_ID) -var region=$(REGION) -var 'zones=["$(ZONE)"]' -var cluster_name=$(CLUSTER)
 	$(MAKE) creds
 
 creds:
 	gcloud container clusters get-credentials $(CLUSTER) --region $(REGION) --project $(PROJECT_ID)
 
 cluster-down:
-	terraform -chdir=$(TF_DIR) destroy -var project_id=$(PROJECT_ID) -var region=$(REGION) -var cluster_name=$(CLUSTER)
+	terraform -chdir=$(TF_DIR) destroy -var project_id=$(PROJECT_ID) -var region=$(REGION) -var 'zones=["$(ZONE)"]' -var cluster_name=$(CLUSTER)
 
 addons:
 	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts

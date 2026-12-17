@@ -52,7 +52,7 @@ Prerequisites: a GCP project with L4 quota in your region, `gcloud`, `terraform`
 
 ```bash
 # 1. Cluster
-make cluster-up PROJECT_ID=my-project REGION=europe-west4
+make cluster-up PROJECT_ID=my-project REGION=europe-west4 ZONE=europe-west4-a
 
 # 2. Platform add-ons: Prometheus/Grafana and KEDA
 make addons

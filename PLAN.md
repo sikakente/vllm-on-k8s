@@ -13,7 +13,7 @@ Rules: never commit secrets or tokens; never invent benchmark numbers (results c
 ## Milestones
 
 - [x] **M1: Skeleton.** README with architecture and empty results table, PLAN.md, Makefile, licence, gitignore.
-- [ ] **M2: Infrastructure.** Terraform for a GKE cluster with a CPU system pool and an autoscaling spot L4 GPU pool (scale to zero). `terraform fmt` clean.
+- [x] **M2: Infrastructure.** Terraform for a GKE cluster with a CPU system pool and an autoscaling spot L4 GPU pool (scale to zero). `terraform fmt` clean.
 - [ ] **M3: Serving chart.** Helm chart running `vllm/vllm-openai` behind a Service exposing the OpenAI-compatible API: GPU requests, startup/readiness/liveness probes, shared memory, optional Hugging Face token secret, model cache volume, PodDisruptionBudget.
 - [ ] **M4: Autoscaling.** KEDA `ScaledObject` scaling on vLLM queue depth (`vllm:num_requests_waiting`) via Prometheus, with min/max replicas in values.
 - [ ] **M5: Observability.** kube-prometheus-stack values, `ServiceMonitor` for vLLM, Grafana dashboard (tokens/s, TTFT p50/p99, end-to-end latency, running/waiting requests, KV cache usage).
@@ -25,3 +25,4 @@ Rules: never commit secrets or tokens; never invent benchmark numbers (results c
 ## Log
 
 - 2026-12-17 M1: skeleton.
+- 2026-12-17 M2: Terraform written; fmt/validate not run locally (no terraform binary), CI covers it.

@@ -1,0 +1,36 @@
+{{- if .Values.autoscaling.enabled }}
+# Scale on queue depth: requests vLLM has accepted but cannot schedule yet.
+# This tracks user-visible latency far better than CPU or GPU utilisation,
+# which sit near 100% on a busy inference server either way.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "vllm.fullname" . }}
+  labels:
+    {{- include "vllm.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "vllm.fullname" . }}
+  minReplicaCount: {{ .Values.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.autoscaling.maxReplicas }}
+  pollingInterval: {{ .Values.autoscaling.pollingInterval }}
+  # Model servers are slow to start, so scale in conservatively.
+  cooldownPeriod: {{ .Values.autoscaling.cooldownPeriod }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ .Values.autoscaling.cooldownPeriod }}
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 120
+  triggers:
+    - type: prometheus
+      metricType: AverageValue
+      metadata:
+        serverAddress: {{ .Values.autoscaling.prometheusAddress | quote }}
+        query: sum(vllm:num_requests_waiting{namespace="{{ .Release.Namespace }}",service="{{ include "vllm.fullname" . }}"})
+        threshold: {{ .Values.autoscaling.queueDepthTarget | quote }}
+        ignoreNullValues: "true"
+{{- end }}

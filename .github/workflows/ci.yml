@@ -10,11 +10,11 @@ jobs:
     name: Bench harness (ruff, pytest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
+      - run: pip install "httpx>=0.27" "pytest>=8" "ruff>=0.6"
       - run: ruff check bench tests
       - run: ruff format --check bench tests
       - run: pytest -q
@@ -23,7 +23,7 @@ jobs:
     name: Helm chart (lint, template, kubeconform)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: azure/setup-helm@v4
       - name: Install kubeconform
         run: |
@@ -56,7 +56,7 @@ jobs:
       run:
         working-directory: infra/terraform
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: hashicorp/setup-terraform@v3
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false
@@ -66,5 +66,5 @@ jobs:
     name: Dashboard JSON
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: python3 -m json.tool observability/grafana-dashboard.json > /dev/null

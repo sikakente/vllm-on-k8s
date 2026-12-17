@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    name: Bench harness (ruff, pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check bench tests
+      - run: ruff format --check bench tests
+      - run: pytest -q
+
+  helm:
+    name: Helm chart (lint, template, kubeconform)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar -xz -C /usr/local/bin kubeconform
+      - run: helm lint charts/vllm
+      - name: Render default values
+        run: helm template vllm charts/vllm --namespace llm > /tmp/default.yaml
+      - name: Render without autoscaling, with model cache
+        run: >
+          helm template vllm charts/vllm --namespace llm
+          --set autoscaling.enabled=false --set modelCache.enabled=true --set serviceMonitor.enabled=false
+          > /tmp/fixed.yaml
+      - name: Guard rejects RWO cache with autoscaling
+        run: |
+          if helm template vllm charts/vllm --set modelCache.enabled=true > /dev/null 2>&1; then
+            echo "expected the values guard to fail"; exit 1
+          fi
+      - name: Validate manifests
+        run: |
+          kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /tmp/default.yaml /tmp/fixed.yaml
+
+  terraform:
+    name: Terraform (fmt, validate)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
+
+  dashboard:
+    name: Dashboard JSON
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m json.tool observability/grafana-dashboard.json > /dev/null

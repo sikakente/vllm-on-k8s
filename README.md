@@ -23,6 +23,8 @@ What each number means:
 
 ## Architecture
 
+The moving parts at a glance. The sections under **How it works** explain each one.
+
 ```mermaid
 flowchart LR
     LT["Load tester<br/>bench/loadtest.py"] -->|"OpenAI API, streaming"| SVC["Service<br/>vllm:8000"]
@@ -34,6 +36,104 @@ flowchart LR
     PROM -->|"vllm:num_requests_waiting"| KEDA["KEDA ScaledObject"]
     KEDA -->|"scale replicas"| P2
     KEDA -.->|"pending pod triggers"| CA["GKE cluster autoscaler<br/>spot L4 pool, 0..N"]
+```
+
+## How it works
+
+### 1. A request, end to end
+
+The client talks to vLLM exactly as it would to the OpenAI API. vLLM queues the request, processes the whole prompt in one pass (prefill), then generates tokens one at a time (decode) and streams each one back. Time to first token is mostly queueing plus prefill; the rest of the latency is decode.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client (load tester)
+    participant S as Kubernetes Service
+    participant V as vLLM pod
+    participant G as L4 GPU
+    C->>S: POST /v1/chat/completions (stream=true)
+    S->>V: forward to a ready pod
+    Note over V: request waits in the queue<br/>(vllm:num_requests_waiting)
+    V->>G: prefill: whole prompt in one pass
+    G-->>V: first token
+    V-->>C: first streamed token (TTFT measured here)
+    loop decode, one token per step, batched with other requests
+        V->>G: next token
+        G-->>V: token
+        V-->>C: streamed token
+    end
+    V-->>C: [DONE] + token usage (end-to-end latency measured here)
+```
+
+### 2. How autoscaling works
+
+GPU utilisation sits near 100% on a busy server whether users are waiting or not, so it is a poor scaling signal. Queue depth is not: if requests are waiting, users are feeling it. Two autoscalers work together, one for pods and one for nodes.
+
+```mermaid
+flowchart LR
+    Q["vLLM queue depth<br/>vllm:num_requests_waiting"] --> P["Prometheus<br/>scrapes /metrics"]
+    P --> K["KEDA<br/>average per replica > target?"]
+    K -->|yes| H["HPA adds a replica"]
+    H --> PEND["New pod is Pending:<br/>no free GPU"]
+    PEND --> CA["GKE cluster autoscaler<br/>adds a spot L4 node"]
+    CA --> RUN["Pod scheduled, loads model,<br/>passes readiness, takes traffic"]
+    RUN -.->|"queue drains"| Q
+    K -->|"no, for the cooldown period"| DOWN["Scale in one pod at a time;<br/>empty GPU nodes are removed"]
+```
+
+### 3. What a cold start includes
+
+Scaling from zero is the price of not paying for idle GPUs. The benchmark measures it end to end, and records whether a GPU node had to be created first.
+
+```mermaid
+flowchart LR
+    A["Scale 0 → 1"] --> B["Schedule pod"]
+    B --> C{"GPU node<br/>available?"}
+    C -->|no| D["Provision spot L4 node<br/>+ install driver"]
+    C -->|yes| E["Pull vLLM image"]
+    D --> E
+    E --> F["Download model weights<br/>(skipped with model cache)"]
+    F --> G["Load weights to GPU,<br/>allocate KV cache"]
+    G --> H["Readiness probe passes<br/>time_to_ready_s"]
+    H --> I["First streamed token<br/>time_to_first_token_s"]
+```
+
+### 4. How the benchmark produces the results table
+
+Every number in the results table comes from this pipeline. Nothing is typed in by hand, so anyone can rerun it and compare.
+
+```mermaid
+flowchart TB
+    subgraph run["make bench"]
+        L["loadtest.py<br/>concurrency 1, 2, 4 … 32<br/>N streaming requests per level"] --> J1["results/sweep.json<br/>TTFT, latency, tokens/s per level"]
+        CS["coldstart.py<br/>scale 0 → 1, time to first token"] --> J2["results/coldstart.json"]
+        RS["resources.py<br/>nvidia-smi in each pod"] --> J3["results/resources.json"]
+    end
+    J1 --> R["report.py<br/>+ GPU hourly price you pass in"]
+    J2 --> R
+    J3 --> R
+    R --> T["README results table<br/>peak throughput, p50/p99, cold start,<br/>GPU memory, cost per 1M tokens"]
+```
+
+Cost per million output tokens is a straight conversion from the measured peak throughput:
+
+```
+cost per 1M tokens = GPU node price per hour ÷ (tokens per second × 3,600) × 1,000,000
+```
+
+### 5. Where the GPU memory goes
+
+vLLM claims a fixed share of the card at start-up (`gpuMemoryUtilization`, 90% by default) and splits it between the model weights and the KV cache. A bigger KV cache holds more in-flight requests, which is what lets throughput rise with concurrency until the cache fills and requests start queueing.
+
+```mermaid
+flowchart LR
+    subgraph GPU["L4 GPU memory"]
+        direction LR
+        W["Model weights<br/>fixed by model size"]
+        KV["KV cache<br/>attention state of in-flight requests"]
+        R["Reserve<br/>(1 − gpuMemoryUtilization)"]
+    end
+    KV --> M["More free KV cache<br/>= more concurrent requests<br/>= higher throughput"]
 ```
 
 ## Repository layout

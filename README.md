@@ -70,7 +70,7 @@ sequenceDiagram
 GPU utilisation sits near 100% on a busy server whether users are waiting or not, so it is a poor scaling signal. Queue depth is not: if requests are waiting, users are feeling it. Two autoscalers work together, one for pods and one for nodes.
 
 ```mermaid
-flowchart LR
+flowchart TB
     Q["vLLM queue depth<br/>vllm:num_requests_waiting"] --> P["Prometheus<br/>scrapes /metrics"]
     P --> K["KEDA<br/>average per replica > target?"]
     K -->|yes| H["HPA adds a replica"]
@@ -86,7 +86,7 @@ flowchart LR
 Scaling from zero is the price of not paying for idle GPUs. The benchmark measures it end to end, and records whether a GPU node had to be created first.
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["Scale 0 → 1"] --> B["Schedule pod"]
     B --> C{"GPU node<br/>available?"}
     C -->|no| D["Provision spot L4 node<br/>+ install driver"]

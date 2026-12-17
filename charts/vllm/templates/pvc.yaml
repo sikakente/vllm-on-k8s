@@ -1,0 +1,20 @@
+{{- if .Values.modelCache.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "vllm.fullname" . }}-models
+  labels:
+    {{- include "vllm.labels" . | nindent 4 }}
+  annotations:
+    # Keep downloaded weights if the release is uninstalled and reinstalled.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - {{ .Values.modelCache.accessMode }}
+  {{- if .Values.modelCache.storageClassName }}
+  storageClassName: {{ .Values.modelCache.storageClassName }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.modelCache.size }}
+{{- end }}

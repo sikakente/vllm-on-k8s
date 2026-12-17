@@ -1,0 +1,10 @@
+vLLM is starting. The first start downloads model weights, which can take several minutes.
+
+Watch it come up:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "vllm.fullname" . }} --timeout=30m
+
+Then call the OpenAI-compatible API:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "vllm.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  curl http://localhost:{{ .Values.service.port }}/v1/chat/completions \
+    -H 'Content-Type: application/json' \
+    -d '{"model": "{{ include "vllm.servedName" . }}", "messages": [{"role": "user", "content": "Hello"}]}'

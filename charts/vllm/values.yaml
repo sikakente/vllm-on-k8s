@@ -1,0 +1,104 @@
+image:
+  repository: vllm/vllm-openai
+  # Pin a released tag. Bump deliberately and rerun the benchmarks when you do.
+  tag: v0.9.2
+  pullPolicy: IfNotPresent
+
+model:
+  # Hugging Face model id. The default is small enough to load quickly on one L4.
+  name: Qwen/Qwen2.5-1.5B-Instruct
+  # Name clients send in the "model" field. Defaults to model.name.
+  servedName: ""
+  maxModelLen: 8192
+  gpuMemoryUtilization: 0.90
+  dtype: auto
+  # Extra flags passed straight to the vLLM server.
+  extraArgs: []
+
+# For gated models (for example Llama), create a secret yourself:
+#   kubectl -n llm create secret generic hf-token --from-literal=token=hf_xxx
+# and set existingSecret to its name. Never put the token in this file.
+huggingFace:
+  existingSecret: ""
+  secretKey: token
+
+# Without autoscaling this fixed count is used. With autoscaling enabled,
+# KEDA owns the replica count and this value is ignored.
+replicaCount: 1
+
+resources:
+  limits:
+    nvidia.com/gpu: 1
+    memory: 28Gi
+  requests:
+    nvidia.com/gpu: 1
+    cpu: "4"
+    memory: 24Gi
+
+nodeSelector:
+  cloud.google.com/gke-accelerator: nvidia-l4
+
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+
+affinity: {}
+
+# Shared memory for PyTorch/NCCL. The container default (64Mi) is too small.
+shm:
+  sizeLimit: 8Gi
+
+# Cache model weights across restarts on a PVC. Off by default because a
+# ReadWriteOnce disk can only serve one replica, and autoscaling may run two.
+# Turn it on for a single fixed replica (autoscaling.enabled=false), or with a
+# ReadWriteMany storage class. Without it, weights download on every start,
+# which is included in the measured cold start.
+modelCache:
+  enabled: false
+  size: 50Gi
+  storageClassName: standard-rwo
+  # ReadWriteOnce means one replica per volume; for several replicas use a
+  # ReadWriteMany class (for example Filestore) or disable the cache.
+  accessMode: ReadWriteOnce
+
+service:
+  type: ClusterIP
+  port: 8000
+
+probes:
+  # Model download and load can take minutes. The startup probe allows up to
+  # failureThreshold * periodSeconds before Kubernetes gives up.
+  startup:
+    periodSeconds: 10
+    failureThreshold: 90
+  readiness:
+    periodSeconds: 10
+    failureThreshold: 3
+  liveness:
+    periodSeconds: 20
+    failureThreshold: 3
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  # Label kube-prometheus-stack uses to discover ServiceMonitors.
+  labels:
+    release: monitoring
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 2
+  # Scale out when the average number of queued requests per replica exceeds this.
+  queueDepthTarget: 5
+  pollingInterval: 15
+  cooldownPeriod: 300
+  prometheusAddress: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+
+podAnnotations: {}
+podLabels: {}

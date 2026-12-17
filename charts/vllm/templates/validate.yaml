@@ -1,0 +1,3 @@
+{{- if and .Values.modelCache.enabled .Values.autoscaling.enabled (gt (int .Values.autoscaling.maxReplicas) 1) (eq .Values.modelCache.accessMode "ReadWriteOnce") }}
+{{- fail "modelCache with accessMode ReadWriteOnce cannot be shared by more than one replica. Set autoscaling.maxReplicas=1, disable autoscaling, use a ReadWriteMany storage class, or disable modelCache." }}
+{{- end }}

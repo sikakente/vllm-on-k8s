@@ -33,3 +33,4 @@ Rules: never commit secrets or tokens; never invent benchmark numbers (results c
 - 2026-12-17 M7: CI workflow (python, helm + kubeconform incl. CRD schemas, values guard check, terraform, dashboard JSON).
 - 2026-12-17 M8: first CI run failed only on `pip install -e .` (flat layout); install deps directly instead. Helm lint, kubeconform and terraform validate passed first time. CI green.
 - 2026-12-17 Docs: README explainer diagrams (request lifecycle, autoscaling, cold start, benchmark pipeline, GPU memory).
+- 2026-12-28 Before M9: unique prompts (the prefix cache was flattering TTFT), sweep up to 256 with 4+ requests per slot, `make bench` opens its own port-forward and fails early if the server is unreachable, quota check in the README.

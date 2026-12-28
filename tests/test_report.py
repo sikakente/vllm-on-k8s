@@ -6,7 +6,7 @@ from bench.resources import parse_nvidia_smi, parse_top
 SWEEP = {
     "run_at": "2026-01-01T00:00:00+00:00",
     "model": "test/model",
-    "requests_per_level": 8,
+    "min_requests_per_level": 8,
     "max_tokens": 256,
     "fixed_output": True,
     "levels": [

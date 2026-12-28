@@ -55,7 +55,8 @@ def render(sweep: dict, coldstart: dict | None, resources: dict | None, gpu_hour
 
     lines = [
         f"Model `{sweep['model']}`, {sweep['max_tokens']} output tokens per request"
-        f"{' (fixed length)' if sweep.get('fixed_output') else ''}, {sweep['requests_per_level']} requests per level,"
+        f"{' (fixed length)' if sweep.get('fixed_output') else ''},"
+        f" at least {sweep['min_requests_per_level']} requests per level,"
         f" run {sweep['run_at']}.",
         "",
         "| Metric | Value |",

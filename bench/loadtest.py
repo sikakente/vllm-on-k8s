@@ -1,8 +1,13 @@
 """Concurrency sweep against an OpenAI-compatible chat completions endpoint.
 
-For each concurrency level, sends a fixed number of streaming requests with at
-most N in flight, and records time to first token, end-to-end latency and
-output tokens per request. Writes one JSON file with a summary per level.
+For each concurrency level, sends streaming requests with at most N in flight,
+and records time to first token, end-to-end latency and output tokens per
+request. Writes one JSON file with a summary per level.
+
+Two rules keep the numbers honest. Every request starts with a unique id, so
+vLLM's prefix cache (on by default) cannot answer prefill from an earlier
+request. And each level sends several requests per slot, so high concurrency is
+sustained rather than one short burst.
 
 Example:
     python bench/loadtest.py --base-url http://localhost:8000 \
@@ -17,6 +22,7 @@ import json
 import platform
 import sys
 import time
+import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,6 +43,19 @@ PROMPTS = [
     "Explain gradient descent using an analogy.",
     "Draft a checklist for reviewing a pull request.",
 ]
+
+
+# Requests per concurrent slot, so that a level reaches a steady state.
+MIN_REQUESTS_PER_SLOT = 4
+
+
+def requests_for(concurrency: int, minimum: int) -> int:
+    return max(minimum, concurrency * MIN_REQUESTS_PER_SLOT)
+
+
+def unique_prompt(run_id: str, concurrency: int, i: int) -> str:
+    """Put the unique part first: the prefix cache matches from the start of the prompt."""
+    return f"[{run_id}-{concurrency}-{i}] {PROMPTS[i % len(PROMPTS)]}"
 
 
 async def one_request(
@@ -89,7 +108,14 @@ async def one_request(
 
 
 async def run_level(
-    base_url: str, model: str, concurrency: int, requests: int, max_tokens: int, fixed_output: bool, timeout: float
+    base_url: str,
+    model: str,
+    concurrency: int,
+    requests: int,
+    max_tokens: int,
+    fixed_output: bool,
+    timeout: float,
+    run_id: str,
 ) -> dict:
     url = base_url.rstrip("/") + "/v1/chat/completions"
     sem = asyncio.Semaphore(concurrency)
@@ -98,7 +124,8 @@ async def run_level(
 
         async def bounded(i: int) -> RequestResult:
             async with sem:
-                return await one_request(client, url, model, PROMPTS[i % len(PROMPTS)], max_tokens, fixed_output)
+                prompt = unique_prompt(run_id, concurrency, i)
+                return await one_request(client, url, model, prompt, max_tokens, fixed_output)
 
         start = time.perf_counter()
         results = await asyncio.gather(*(bounded(i) for i in range(requests)))
@@ -106,19 +133,19 @@ async def run_level(
     return asdict(summarise(concurrency, list(results), wall))
 
 
-async def warm_up(base_url: str, model: str, timeout: float) -> None:
-    """One short request so the first measured level does not include compilation or cache warm-up."""
+async def warm_up(base_url: str, model: str, timeout: float) -> RequestResult:
+    """One short request, so the first level is not measured cold and a dead endpoint fails early."""
     url = base_url.rstrip("/") + "/v1/chat/completions"
     async with httpx.AsyncClient(timeout=timeout) as client:
-        await one_request(client, url, model, "Say hello.", 16, False)
+        return await one_request(client, url, model, "Say hello.", 16, False)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--concurrency", default="1,2,4,8,16,32", help="comma-separated levels")
-    parser.add_argument("--requests", type=int, default=64, help="requests per level")
+    parser.add_argument("--concurrency", default="1,4,16,32,64,128,256", help="comma-separated levels")
+    parser.add_argument("--requests", type=int, default=64, help="minimum requests per level; raised to 4 per slot")
     parser.add_argument("--max-tokens", type=int, default=256)
     parser.add_argument("--no-fixed-output", action="store_true", help="let the model stop early at EOS")
     parser.add_argument("--timeout", type=float, default=300.0)
@@ -129,12 +156,23 @@ def main() -> None:
     if not levels or any(level < 1 for level in levels):
         parser.error("--concurrency needs positive integers")
 
-    asyncio.run(warm_up(args.base_url, args.model, args.timeout))
+    first = asyncio.run(warm_up(args.base_url, args.model, args.timeout))
+    if not first.ok:
+        sys.exit(f"cannot reach the model at {args.base_url}: {first.error}")
+
+    run_id = uuid.uuid4().hex[:8]
     summaries = []
     for level in levels:
         summary = asyncio.run(
             run_level(
-                args.base_url, args.model, level, args.requests, args.max_tokens, not args.no_fixed_output, args.timeout
+                args.base_url,
+                args.model,
+                level,
+                requests_for(level, args.requests),
+                args.max_tokens,
+                not args.no_fixed_output,
+                args.timeout,
+                run_id,
             )
         )
         print(
@@ -148,7 +186,8 @@ def main() -> None:
         "run_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "base_url": args.base_url,
         "model": args.model,
-        "requests_per_level": args.requests,
+        "min_requests_per_level": args.requests,
+        "unique_prompts": True,
         "max_tokens": args.max_tokens,
         "fixed_output": not args.no_fixed_output,
         "client": platform.platform(),

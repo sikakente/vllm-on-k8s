@@ -1,6 +1,6 @@
 # vllm-on-k8s
 
-Self-hosted LLM inference on Kubernetes, measured. [vLLM](https://github.com/vllm-project/vllm) serves an open-weights model behind an OpenAI-compatible API on GKE with spot L4 GPUs, a Helm chart, queue-depth autoscaling with KEDA, and Prometheus/Grafana metrics. A load-test harness produces the numbers below.
+Self-hosted LLM inference on Kubernetes, measured. [vLLM](https://github.com/vllm-project/vllm) serves an open-weights model behind an OpenAI-compatible API on GKE with spot L4 GPUs, a Helm chart, queue-depth autoscaling with KEDA, and Prometheus/Grafana metrics. A load-test harness writes the results table; the first real run is still to come.
 
 > **Status:** work in progress. Infrastructure, chart, autoscaling, observability and the benchmark harness are in the repo; the results table is filled in only from real runs. See [PLAN.md](PLAN.md).
 
@@ -20,6 +20,8 @@ What each number means:
 | Cold start | Time from scaling a deployment from 0 to 1 replica until it answers its first completion |
 | GPU memory per replica | `nvidia-smi` memory used inside the serving pod at steady state |
 | Cost per 1M output tokens | GPU node hourly price ÷ (throughput × 3600) × 1,000,000, at the best-throughput concurrency |
+
+Every request starts with a unique id, so vLLM's prefix cache cannot make repeated prompts look faster than they are. The load tester runs on your machine through `kubectl port-forward`, so TTFT and latency include the network between you and the cluster.
 
 ## Architecture
 
@@ -83,7 +85,7 @@ flowchart TB
 
 ### 3. What a cold start includes
 
-Scaling from zero is the price of not paying for idle GPUs. The benchmark measures it end to end, and records whether a GPU node had to be created first.
+Starting from zero is the price of not paying for idle GPUs. The chart keeps one replica running, so the benchmark scales to zero itself and measures the way back up, end to end, and records whether a GPU node had to be created first.
 
 ```mermaid
 flowchart TB
@@ -105,7 +107,7 @@ Every number in the results table comes from this pipeline. Nothing is typed in 
 ```mermaid
 flowchart TB
     subgraph run["make bench"]
-        L["loadtest.py<br/>concurrency 1, 2, 4 … 32<br/>N streaming requests per level"] --> J1["results/sweep.json<br/>TTFT, latency, tokens/s per level"]
+        L["loadtest.py<br/>concurrency 1, 4, 16 … 256<br/>4 or more requests per slot"] --> J1["results/sweep.json<br/>TTFT, latency, tokens/s per level"]
         CS["coldstart.py<br/>scale 0 → 1, time to first token"] --> J2["results/coldstart.json"]
         RS["resources.py<br/>nvidia-smi in each pod"] --> J3["results/resources.json"]
     end
@@ -148,9 +150,21 @@ results/           Raw JSON from benchmark runs (committed so the table is repro
 
 ## Quickstart
 
-Prerequisites: a GCP project with L4 quota in your region, `gcloud`, `terraform`, `kubectl`, `helm`, Python 3.11+.
+Prerequisites: a paid GCP project, `gcloud`, `terraform`, `kubectl`, `helm`, Python 3.11+.
+
+**Check GPU quota first.** New projects often have none, and an increase can take time or be refused. You need `GPUS_ALL_REGIONS` and `PREEMPTIBLE_NVIDIA_L4_GPUS` (for spot) in your region, at 1 for the benchmark or 2 to see autoscaling add a second GPU:
 
 ```bash
+gcloud compute project-info describe --project my-project --flatten=quotas \
+  --format="table(quotas.metric,quotas.limit)" --filter="quotas.metric=GPUS_ALL_REGIONS"
+gcloud compute regions describe europe-west4 --project my-project --flatten=quotas \
+  --format="table(quotas.metric,quotas.limit,quotas.usage)" --filter="quotas.metric~L4"
+```
+
+```bash
+# 0. The one Python dependency
+make deps
+
 # 1. Cluster
 make cluster-up PROJECT_ID=my-project REGION=europe-west4 ZONE=europe-west4-a
 
@@ -161,7 +175,7 @@ make addons
 make deploy                       # default: Qwen/Qwen2.5-1.5B-Instruct on one L4
 
 # 4. Benchmarks
-make bench                        # concurrency sweep + cold start + resource capture
+make bench                        # opens its own port-forward: sweep, cold start, GPU memory
 make report GPU_HOURLY_USD=0.00   # pass your actual node price; writes the table above
 
 # 5. Tear down (spot GPUs still cost money while nodes exist)
@@ -170,7 +184,7 @@ make cluster-down
 
 ## Design decisions
 
-- **Spot L4 GPUs that scale to zero.** L4 has 24 GB, enough for 7B-class models in 16-bit, at a much lower hourly price than A100/H100. The GPU pool has a minimum of zero nodes, so an idle cluster costs only the small CPU pool.
+- **Spot L4 GPUs in a pool that can shrink to zero nodes.** L4 has 24 GB, enough for 7B-class models in 16-bit, at a much lower hourly price than A100/H100. The node pool has a minimum of zero, so GPU nodes go away when no pod needs one. The chart keeps one replica by default (`autoscaling.minReplicas: 1`), because a queue-depth metric cannot wake a server that is not running. To stop paying for the GPU between runs, uninstall the release or run `make cluster-down`.
 - **Autoscale on queue depth, not CPU.** GPU servers saturate long before CPU does. KEDA scales on `vllm:num_requests_waiting`, the number of requests vLLM has queued but not yet scheduled, which tracks user-visible latency directly.
 - **Probes sized for model loading.** A startup probe gives the pod time to download weights and warm up before readiness and liveness checks begin, so slow loads are not killed and restarted.
 - **Numbers come from code, not prose.** `bench/report.py` renders the results table from raw JSON in `results/`, and the README markers are the only place it writes. Anyone can rerun the sweep and diff the output.

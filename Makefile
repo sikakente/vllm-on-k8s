@@ -7,15 +7,18 @@ RELEASE    ?= vllm
 VALUES     ?= charts/vllm/values.yaml
 BASE_URL   ?= http://localhost:8000
 MODEL      ?= Qwen/Qwen2.5-1.5B-Instruct
-CONCURRENCY ?= 1,2,4,8,16,32
+CONCURRENCY ?= 1,4,16,32,64,128,256
 REQUESTS   ?= 64
 GPU_HOURLY_USD ?=
 TF_DIR     := infra/terraform
 
-.PHONY: help cluster-up cluster-down creds addons deploy port-forward bench coldstart resources report lint test
+.PHONY: help deps cluster-up cluster-down creds addons deploy port-forward bench coldstart resources report lint test
 
 help:
 	@grep -E '^[a-z-]+:' Makefile | cut -d: -f1
+
+deps:
+	python3 -m pip install "httpx>=0.27"
 
 cluster-up:
 	@test -n "$(PROJECT_ID)" || (echo "PROJECT_ID is required" && exit 1)
@@ -47,10 +50,16 @@ deploy:
 port-forward:
 	kubectl -n $(NAMESPACE) port-forward svc/$(RELEASE) 8000:8000
 
+# Opens its own port-forward for the sweep and closes it again, because the
+# cold-start step restarts the pod and opens one of its own.
 bench:
-	python3 bench/loadtest.py --base-url $(BASE_URL) --model $(MODEL) \
-	  --concurrency $(CONCURRENCY) --requests $(REQUESTS) --out results/sweep.json
-	$(MAKE) coldstart resources
+	@kubectl -n $(NAMESPACE) port-forward svc/$(RELEASE) 8000:8000 >/dev/null 2>&1 & pf=$$!; \
+	  trap "kill $$pf 2>/dev/null" EXIT INT TERM; sleep 3; \
+	  kill -0 $$pf 2>/dev/null || { echo "port-forward failed: is port 8000 free and the server deployed?"; exit 1; }; \
+	  python3 bench/loadtest.py --base-url $(BASE_URL) --model $(MODEL) \
+	    --concurrency $(CONCURRENCY) --requests $(REQUESTS) --out results/sweep.json
+	$(MAKE) coldstart
+	$(MAKE) resources
 
 coldstart:
 	python3 bench/coldstart.py --namespace $(NAMESPACE) --deployment $(RELEASE) \
